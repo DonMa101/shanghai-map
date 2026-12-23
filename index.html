@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Shanghai spots</title>
+<meta name="description" content="Saved places in Shanghai, with links that open in Amap.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='11' fill='%23b3372b'/><circle cx='16' cy='16' r='4' fill='white'/></svg>">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="vendor/MarkerCluster.css">
+<style>
+:root{--ink:#1d2327;--mute:#5c666d;--line:#d9dee1;--bg:#fff;--soft:#f2f4f5;--go:#0b63c5}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,"PingFang SC","Noto Sans SC",sans-serif;color:var(--ink);background:var(--bg);display:flex;flex-direction:column;height:100dvh;overflow:hidden}
+button,input{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--go);outline-offset:2px}
+header{padding:calc(8px + env(safe-area-inset-top)) 12px 8px;border-bottom:1px solid var(--line);background:var(--bg);z-index:2}
+.row{display:flex;gap:8px;align-items:center}
+h1{font-size:17px;margin:0;white-space:nowrap}
+#q{flex:1;min-width:0;height:44px;border:1px solid var(--line);border-radius:8px;padding:0 12px;background:var(--soft)}
+#view{height:44px;padding:0 14px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font-weight:600}
+#chips{display:flex;gap:6px;overflow-x:auto;margin:8px -12px 0;padding:0 12px 2px;scrollbar-width:none}
+#chips::-webkit-scrollbar{display:none}
+.chip{flex:none;display:flex;align-items:center;gap:6px;min-height:36px;padding:0 12px;border:1px solid var(--line);border-radius:18px;background:var(--bg);font-size:14px}
+.chip i,.dot{width:11px;height:11px;border-radius:50%;background:var(--c);flex:none}
+.chip[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+main{flex:1;position:relative;min-height:0}
+#map,#list{position:absolute;inset:0}
+#map{isolation:isolate}
+#list{z-index:5;overflow:auto;background:var(--bg);padding:0 12px calc(24px + env(safe-area-inset-bottom))}
+[hidden]{display:none!important}
+#list h2{font-size:15px;margin:20px 0 4px;position:sticky;top:0;background:var(--bg);padding:6px 0}
+.item{display:flex;gap:10px;align-items:center;border-bottom:1px solid var(--line);padding:10px 0}
+.item .t{flex:1;min-width:0}
+.item .n{font-weight:600;overflow-wrap:anywhere}
+.sub{color:var(--mute);font-size:14px;overflow-wrap:anywhere}
+.amap{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 14px;border-radius:8px;background:var(--go);color:#fff!important;font-weight:600;text-decoration:none;white-space:nowrap}
+.pinbtn{min-height:44px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+.leaflet-container{font:inherit}
+.leaflet-popup-content{margin:14px 16px;width:min(270px,72vw)!important}
+.leaflet-popup-content p{margin:6px 0;font-size:14px}
+.pop b{font-size:17px;line-height:1.25;display:block;padding-right:14px;overflow-wrap:anywhere}
+.pop .amap{width:100%;margin-top:8px}
+.pop .ex{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:4px;font-size:14px}
+.pop .ex a{display:inline-flex;align-items:center;min-height:40px;color:var(--go)}
+.warn{color:#8a4b00}
+.pin{border-radius:50%;background:var(--c);border:2.5px solid #fff;box-shadow:0 1px 4px #0007}
+.pin.a{background:#fff;border:4px solid var(--c)}
+.cl{display:grid;place-items:center;border-radius:50%;background:var(--ink);color:#fff;font-weight:700;font-size:14px;border:2px solid #fff;box-shadow:0 1px 4px #0006}
+.leaflet-bar button.loc{width:44px;height:44px;border:0;background:#fff;border-radius:4px;font-size:14px;font-weight:600}
+.leaflet-touch .leaflet-bar a{width:40px;height:40px;line-height:40px}
+#msg{position:absolute;left:12px;right:12px;bottom:28px;z-index:1000;background:var(--ink);color:#fff;border-radius:8px;padding:10px 14px;font-size:14px}
+</style>
+</head>
+<body>
+<header>
+  <div class="row"><h1>Shanghai</h1><input id="q" type="search" placeholder="Search places" aria-label="Search places"><button id="view">List</button></div>
+  <div id="chips" role="group" aria-label="Filter by type"></div>
+</header>
+<main><div id="map"></div><div id="list" hidden></div><div id="msg" role="status" hidden></div></main>
+<script src="vendor/leaflet.js"></script>
+<script src="vendor/leaflet.markercluster.js"></script>
+<script src="places.js"></script>
+<script>
+const COL={"Eat":"#c0392b","Cafe":"#8a5a2b","Dessert / drinks":"#d0408f","Bar":"#6b3fa0","Shop":"#1f7a8c","See / do":"#2e7d32","Wellness":"#d98200","Stay":"#34495e","Other":"#7f8c8d"};
+const $=s=>document.querySelector(s),esc=s=>String(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1),droid=/Android/.test(navigator.userAgent);
+// amapuri:// is the format tested on Android. iPhones use Amap's own iOS scheme. Computers get Amap's website.
+const amap=p=>{const k=encodeURIComponent(p.k);return droid?`amapuri://poi?sourceApplication=trip&keywords=${k}&dev=0`:ios?`iosamap://poi?sourceApplication=trip&keywords=${k}&dev=0`:`https://uri.amap.com/search?keyword=${k}&src=trip`};
+const btn=p=>p.k?`<a class="amap" href="${esc(amap(p))}"${droid||ios?'':' target="_blank" rel="noopener"'} aria-label="Open ${esc(p.n)} in Amap">Open in Amap</a>`:'';
+
+const map=L.map('map',{zoomControl:false,maxZoom:19}).setView([31.222,121.462],13);
+map.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
+L.control.zoom({position:'bottomright'}).addTo(map);
+const att='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+const osm=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:att});
+const carto=L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',{maxZoom:19,subdomains:'abcd',attribution:att+' &copy; <a href="https://carto.com/attributions">CARTO</a>'});
+osm.addTo(map);L.control.layers({'OpenStreetMap':osm,'OpenStreetMap (Carto)':carto},null,{position:'topright'}).addTo(map);
+let ok=0,bad=0,sw=0;const say=(t,ms=6000)=>{const m=$('#msg');m.textContent=t;m.hidden=false;clearTimeout(say.t);say.t=setTimeout(()=>m.hidden=true,ms)};
+osm.on('tileload',()=>ok++).on('tileerror',()=>{bad++;swap()});
+const swap=()=>{if(!sw&&ok<2&&map.hasLayer(osm)){sw=1;map.removeLayer(osm);carto.addTo(map)}};
+setTimeout(swap,7000);
+carto.on('tileerror',()=>{if(sw===1&&!carto.ok){sw=2;say('Map background is not loading on this network. The pins and Amap links still work.',12000)}}).on('tileload',()=>carto.ok=1);
+
+const Loc=L.Control.extend({options:{position:'bottomright'},onAdd(){const d=L.DomUtil.create('div','leaflet-bar'),b=L.DomUtil.create('button','loc',d);b.textContent='Me';b.setAttribute('aria-label','Show my location');L.DomEvent.disableClickPropagation(d);b.onclick=()=>map.locate({setView:true,maxZoom:16,enableHighAccuracy:true});return d}});
+new Loc().addTo(map);let me;
+map.on('locationfound',e=>{me&&me.remove();me=L.layerGroup([L.circle(e.latlng,{radius:e.accuracy,weight:1,color:'#0b63c5',fillOpacity:.1}),L.circleMarker(e.latlng,{radius:7,color:'#fff',weight:3,fillColor:'#0b63c5',fillOpacity:1})]).addTo(map)});
+map.on('locationerror',()=>say('Could not get your location. Check that the browser is allowed to use it.'));
+
+const cl=L.markerClusterGroup({maxClusterRadius:z=>z>=16?18:38,showCoverageOnHover:false,iconCreateFunction:c=>{const n=c.getChildCount(),s=n<10?32:n<40?38:46;return L.divIcon({html:`<div class="cl" style="width:${s}px;height:${s}px">${n}</div>`,className:'',iconSize:[s,s]})}}).addTo(map);
+const pop=p=>`<div class="pop"><b>${esc(p.n)}</b>${p.z?`<div class="sub">${esc(p.z)}</div>`:''}<div class="sub"><span class="dot" style="--c:${COL[p.t]};display:inline-block"></span> ${esc(p.t)}${p.s>1?` · saved ${p.s} times`:''}</div>${p.w?`<p class="warn">${esc(p.w)}</p>`:''}${btn(p)}${p.d?`<p>${esc(p.d)}</p>`:''}${p.a?`<p class="sub">${esc(p.a)}</p>`:''}<div class="ex">${p.i?`<a href="${esc(p.i)}" target="_blank" rel="noopener">Instagram post</a>`:''}</div></div>`;
+PLACES.forEach(p=>{if(p.y){p.m=L.marker([p.y,p.x],{title:p.n,alt:p.n,icon:L.divIcon({className:'',html:`<div class="pin${p.w?' a':''}" style="--c:${COL[p.t]};width:22px;height:22px"></div>`,iconSize:[22,22]})}).bindPopup(()=>pop(p),{maxWidth:320,autoPanPaddingTopLeft:[10,10]})}});
+
+const on=new Set();let listOn=false;
+const types=Object.keys(COL).filter(t=>PLACES.some(p=>p.t===t));
+$('#chips').innerHTML=types.map(t=>`<button class="chip" aria-pressed="false" data-t="${esc(t)}" style="--c:${COL[t]}"><i></i>${esc(t)}</button>`).join('');
+$('#chips').onclick=e=>{const b=e.target.closest('.chip');if(!b)return;const t=b.dataset.t;on.has(t)?on.delete(t):on.add(t);b.setAttribute('aria-pressed',on.has(t));draw(true)};
+let qt;$('#q').oninput=()=>{clearTimeout(qt);qt=setTimeout(()=>draw(true),180)};
+$('#view').onclick=()=>setView(!listOn);
+function setView(v){listOn=v;$('#list').hidden=!v;$('#view').textContent=v?'Map':'List';if(!v)map.invalidateSize()}
+function draw(fit){
+  const q=$('#q').value.trim().toLowerCase();
+  const hit=PLACES.filter(p=>(!on.size||on.has(p.t))&&(!q||(p.n+' '+p.z+' '+p.d+' '+p.a+' '+p.r).toLowerCase().includes(q)));
+  cl.clearLayers();const ms=hit.filter(p=>p.m).map(p=>p.m);cl.addLayers(ms);
+  if(fit&&q&&ms.length)map.fitBounds(L.featureGroup(ms).getBounds(),{padding:[40,40],maxZoom:16});
+  if(q&&!ms.length)say(hit.length?`No pin for this one. Tap List to see ${hit.length===1?'it':'them'}.`:'No places match that search.');
+  const g=new Map();hit.forEach(p=>{const k=p.m?p.r:'No exact location';g.has(k)||g.set(k,[]);g.get(k).push(p)});
+  const ks=[...g.keys()].sort((a,b)=>(a==='No exact location')-(b==='No exact location')||g.get(b).length-g.get(a).length);
+  $('#list').innerHTML=hit.length?ks.map(k=>`<h2>${esc(k)} <span class="sub">${g.get(k).length}</span></h2>`+g.get(k).map(p=>`<div class="item" style="--c:${COL[p.t]}"><span class="dot"></span><div class="t"><div class="n">${esc(p.n)}</div><div class="sub">${esc(p.d)}</div></div>${p.m?`<button class="pinbtn" data-i="${PLACES.indexOf(p)}" aria-label="Show ${esc(p.n)} on the map">Pin</button>`:''}${p.k?btn(p).replace('>Open in Amap<','>Amap<'):''}</div>`).join('')).join(''):'<p>No places match. Clear the search or the filters.</p>';
+}
+$('#list').onclick=e=>{const b=e.target.closest('.pinbtn');if(!b)return;const p=PLACES[b.dataset.i];setView(false);cl.zoomToShowLayer(p.m,()=>p.m.openPopup())};
+draw();
+</script>
+</body>
+</html>
