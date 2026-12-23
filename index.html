@@ -50,12 +50,21 @@ main{flex:1;position:relative;min-height:0}
 .cl{display:grid;place-items:center;border-radius:50%;background:var(--ink);color:#fff;font-weight:700;font-size:14px;border:2px solid #fff;box-shadow:0 1px 4px #0006}
 .leaflet-bar button.loc{width:44px;height:44px;border:0;background:#fff;border-radius:4px;font-size:14px;font-weight:600}
 .leaflet-touch .leaflet-bar a{width:40px;height:40px;line-height:40px}
+#more{margin-top:8px}
+#more .lab{font-size:14px;color:var(--mute);margin-bottom:6px;overflow-wrap:anywhere}
+#more .bs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+#more a,#more button{display:grid;place-items:center;min-height:44px;padding:4px 6px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font-size:14px;font-weight:600;text-decoration:none;text-align:center}
+.pop .two{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.pop .bd{width:100%;margin-top:8px;background:var(--bg);color:var(--ink)!important;border:1px solid var(--line)}
+.new{background:#0b63c5;border:2.5px solid #fff;border-radius:5px;transform:rotate(45deg);box-shadow:0 1px 4px #0007}
+.loc[aria-pressed=true]{background:var(--go)!important;color:#fff}
 #msg{position:absolute;left:12px;right:12px;bottom:28px;z-index:1000;background:var(--ink);color:#fff;border-radius:8px;padding:10px 14px;font-size:14px}
 </style>
 </head>
 <body>
 <header>
-  <div class="row"><h1>Shanghai</h1><input id="q" type="search" placeholder="Search places" aria-label="Search places"><button id="view">List</button></div>
+  <div class="row"><h1>Shanghai</h1><input id="q" type="search" placeholder="Search places" aria-label="Search saved or new places" enterkeyhint="search"><button id="view">List</button></div>
+  <div id="more" hidden></div>
   <div id="chips" role="group" aria-label="Filter by type"></div>
 </header>
 <main><div id="map"></div><div id="list" hidden></div><div id="msg" role="status" hidden></div></main>
@@ -70,6 +79,10 @@ const ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='M
 const amap=p=>{const k=encodeURIComponent(p.k);return droid?`amapuri://poi?sourceApplication=trip&keywords=${k}&dev=0`:ios?`iosamap://poi?sourceApplication=trip&keywords=${k}&dev=0`:`https://uri.amap.com/search?keyword=${k}&src=trip`};
 const btn=p=>p.k?`<a class="amap" href="${esc(amap(p))}"${droid||ios?'':' target="_blank" rel="noopener"'} aria-label="Open ${esc(p.n)} in Amap">Open in Amap</a>`:'';
 
+// Baidu's official link format: app on phones (Android falls back to the website if the app is missing), website on computers.
+const baidu=k=>{const e=encodeURIComponent(k),web=`https://api.map.baidu.com/place/search?query=${e}&region=${encodeURIComponent('上海')}&output=html&src=webapp.shanghaispots.map`,q=`map/place/search?query=${e}&region=${encodeURIComponent('上海')}&src=`;return droid?`intent://${q}andr.shanghaispots.map#Intent;scheme=bdapp;package=com.baidu.BaiduMap;S.browser_fallback_url=${encodeURIComponent(web)};end`:ios?`baidumap://${q}ios.shanghaispots.map`:web};
+const tgt=droid||ios?'':' target="_blank" rel="noopener"';
+
 const map=L.map('map',{zoomControl:false,maxZoom:19}).setView([31.222,121.462],13);
 map.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
 L.control.zoom({position:'bottomright'}).addTo(map);
@@ -83,14 +96,42 @@ const swap=()=>{if(!sw&&ok<2&&map.hasLayer(osm)){sw=1;map.removeLayer(osm);carto
 setTimeout(swap,7000);
 carto.on('tileerror',()=>{if(sw===1&&!carto.ok){sw=2;say('Map background is not loading on this network. The pins and Amap links still work.',12000)}}).on('tileload',()=>carto.ok=1);
 
-const Loc=L.Control.extend({options:{position:'bottomright'},onAdd(){const d=L.DomUtil.create('div','leaflet-bar'),b=L.DomUtil.create('button','loc',d);b.textContent='Me';b.setAttribute('aria-label','Show my location');L.DomEvent.disableClickPropagation(d);b.onclick=()=>map.locate({setView:true,maxZoom:16,enableHighAccuracy:true});return d}});
-new Loc().addTo(map);let me;
-map.on('locationfound',e=>{me&&me.remove();me=L.layerGroup([L.circle(e.latlng,{radius:e.accuracy,weight:1,color:'#0b63c5',fillOpacity:.1}),L.circleMarker(e.latlng,{radius:7,color:'#fff',weight:3,fillColor:'#0b63c5',fillOpacity:1})]).addTo(map)});
-map.on('locationerror',()=>say('Could not get your location. Check that the browser is allowed to use it.'));
+let me,pos=null,gps=0,follow=false,lb,first=false;
+const Loc=L.Control.extend({options:{position:'bottomright'},onAdd(){const d=L.DomUtil.create('div','leaflet-bar');lb=L.DomUtil.create('button','loc',d);lb.textContent='GPS';lb.setAttribute('aria-label','Follow my location');lb.setAttribute('aria-pressed','false');L.DomEvent.disableClickPropagation(d);lb.onclick=gpsTap;return d}});
+new Loc().addTo(map);
+// First tap: start and follow. After dragging the map: tap to return to you. Tap while following: stop.
+function gpsTap(){if(!gps){gps=1;first=true;setF(true);say('Finding your location…',15000);map.locate({watch:true,enableHighAccuracy:true,maximumAge:5000,timeout:20000})}else if(!follow){setF(true);if(pos)map.setView(pos,Math.max(map.getZoom(),16))}else gpsOff()}
+function setF(v){follow=v;lb.setAttribute('aria-pressed',v)}
+function gpsOff(){map.stopLocate();gps=0;pos=null;setF(false);me&&me.remove();me=null;draw()}
+map.on('dragstart',()=>setF(false));
+map.on('locationfound',e=>{if(!gps)return;const had=pos;pos=e.latlng;
+  if(!me)me=L.layerGroup([L.circle(pos,{radius:e.accuracy,weight:1,color:'#0b63c5',fillOpacity:.1,interactive:false}),L.circleMarker(pos,{radius:8,color:'#fff',weight:3,fillColor:'#0b63c5',fillOpacity:1,interactive:false})]).addTo(map);
+  else me.eachLayer(l=>{l.setLatLng(pos);if(l instanceof L.Circle)l.setRadius(e.accuracy)});
+  if(first){first=false;$('#msg').hidden=true;map.setView(pos,16)}else if(follow)map.panTo(pos);
+  if(!had||had.distanceTo(pos)>50&&!listOn)draw()});
+map.on('locationerror',e=>{if(e.code===1){gpsOff();say('Location is blocked. Allow it for this site in your browser settings, then tap GPS again.',10000)}else if(!pos)say('No GPS fix yet. Still trying. It works better outdoors.',8000)});
+const km=p=>{if(!pos||!p.y)return'';const d=pos.distanceTo([p.y,p.x]);return d<950?Math.max(10,Math.round(d/10)*10)+' m away':(d/1000).toFixed(d<9500?1:0)+' km away'};
 
 const cl=L.markerClusterGroup({maxClusterRadius:z=>z>=16?18:38,showCoverageOnHover:false,iconCreateFunction:c=>{const n=c.getChildCount(),s=n<10?32:n<40?38:46;return L.divIcon({html:`<div class="cl" style="width:${s}px;height:${s}px">${n}</div>`,className:'',iconSize:[s,s]})}}).addTo(map);
-const pop=p=>`<div class="pop"><b>${esc(p.n)}</b>${p.z?`<div class="sub">${esc(p.z)}</div>`:''}<div class="sub"><span class="dot" style="--c:${COL[p.t]};display:inline-block"></span> ${esc(p.t)}${p.s>1?` · saved ${p.s} times`:''}</div>${p.w?`<p class="warn">${esc(p.w)}</p>`:''}${btn(p)}${p.d?`<p>${esc(p.d)}</p>`:''}${p.a?`<p class="sub">${esc(p.a)}</p>`:''}<div class="ex">${p.i?`<a href="${esc(p.i)}" target="_blank" rel="noopener">Instagram post</a>`:''}</div></div>`;
-PLACES.forEach(p=>{if(p.y){p.m=L.marker([p.y,p.x],{title:p.n,alt:p.n,icon:L.divIcon({className:'',html:`<div class="pin${p.w?' a':''}" style="--c:${COL[p.t]};width:22px;height:22px"></div>`,iconSize:[22,22]})}).bindPopup(()=>pop(p),{maxWidth:320,autoPanPaddingTopLeft:[10,10]})}});
+const pop=p=>`<div class="pop"><b>${esc(p.n)}</b>${p.z?`<div class="sub">${esc(p.z)}</div>`:''}<div class="sub"><span class="dot" style="--c:${COL[p.t]};display:inline-block"></span> ${esc(p.t)}${p.s>1?` · saved ${p.s} times`:''}${km(p)?' · '+km(p):''}</div>${p.w?`<p class="warn">${esc(p.w)}</p>`:''}${btn(p)}${p.k?`<a class="amap bd" href="${esc(baidu(p.k.replace(/^上海 /,'')))}"${tgt}>Search in Baidu Maps</a>`:''}${p.d?`<p>${esc(p.d)}</p>`:''}${p.a?`<p class="sub">${esc(p.a)}</p>`:''}<div class="ex">${p.i?`<a href="${esc(p.i)}" target="_blank" rel="noopener">Instagram post</a>`:''}</div></div>`;
+PLACES.forEach(p=>{if(p.y){p.m=L.marker([p.y,p.x],{title:p.n,alt:p.n,icon:L.divIcon({className:'',html:`<div class="pin${p.w?' a':''}" style="--c:${COL[p.t]};width:22px;height:22px"></div>`,iconSize:[22,22]})}).bindPopup(()=>pop(p),{maxWidth:320,autoPanPaddingTopLeft:[10,10],autoPanPaddingBottomRight:[62,30]})}});
+
+// New places: OpenStreetMap search (Photon), shown as blue diamonds.
+const found=L.featureGroup().addTo(map);let fq='',fn=0;
+const clearNew=()=>{fn++;found.clearLayers();fq=''};
+async function findNew(){
+  const q=$('#q').value.trim();if(!q)return;clearNew();const id=fn;fq=q;setView(false);say('Searching OpenStreetMap…',15000);
+  try{
+    const c=map.getCenter(),r=await fetch('https://photon.komoot.io/api/?'+new URLSearchParams({q,lat:c.lat.toFixed(3),lon:c.lng.toFixed(3),limit:15,bbox:'120.85,30.68,122.0,31.88'}));
+    if(!r.ok)throw 0;const j=await r.json();if(id!==fn)return;
+    j.features.filter(f=>f.properties.name).forEach(f=>{const o=f.properties,[x,y]=f.geometry.coordinates,p={n:o.name,x,y,k:'上海 '+o.name,a:[[o.housenumber,o.street].filter(Boolean).join(' '),o.district].filter(Boolean).join(', '),v:String(o.osm_value||'').replace(/_/g,' ')};
+      L.marker([y,x],{title:p.n,alt:p.n,zIndexOffset:1000,icon:L.divIcon({className:'',html:'<div class="new" style="width:20px;height:20px"></div>',iconSize:[20,20]})}).bindPopup(()=>`<div class="pop"><b>${esc(p.n)}</b><div class="sub">New place${p.v&&p.v!=='yes'?' · '+esc(p.v):''}${km(p)?' · '+km(p):''}</div>${btn(p)}<a class="amap bd" href="${esc(baidu(p.n))}"${tgt}>Search in Baidu Maps</a>${p.a?`<p class="sub">${esc(p.a)}</p>`:''}</div>`,{maxWidth:320,autoPanPaddingTopLeft:[10,10],autoPanPaddingBottomRight:[62,30]}).addTo(found)});
+    const n=found.getLayers().length;if(!n)return say('Not on OpenStreetMap. Try Baidu or Amap, which list far more shops.',9000);
+    setF(false);map.fitBounds(found.getBounds(),{padding:[50,50],maxZoom:16});say(`${n} new ${n===1?'place':'places'} shown as blue diamonds.`);if(n===1)found.getLayers()[0].openPopup();
+  }catch(e){if(id===fn)say('Could not reach the map search on this network. Try Baidu or Amap.',9000)}
+}
+function more(n){const q=$('#q').value.trim(),m=$('#more');m.hidden=!q;if(!q)return;m.innerHTML=`<div class="lab">${n?n+' saved':'None saved'}. Search all of Shanghai:</div><div class="bs"><a href="${esc(baidu(q))}"${tgt}>Baidu Maps</a><a href="${esc(amap({k:'上海 '+q}))}"${tgt}>Amap</a><button id="fn">On this map</button></div>`;$('#fn').onclick=findNew}
+$('#q').onkeydown=e=>{if(e.key==='Enter'){e.target.blur();draw(true);if(!$('#q').value.trim())return;if(!PLACES.some(p=>p.hit))findNew()}};
 
 const on=new Set();let listOn=false;
 const types=Object.keys(COL).filter(t=>PLACES.some(p=>p.t===t));
@@ -98,16 +139,18 @@ $('#chips').innerHTML=types.map(t=>`<button class="chip" aria-pressed="false" da
 $('#chips').onclick=e=>{const b=e.target.closest('.chip');if(!b)return;const t=b.dataset.t;on.has(t)?on.delete(t):on.add(t);b.setAttribute('aria-pressed',on.has(t));draw(true)};
 let qt;$('#q').oninput=()=>{clearTimeout(qt);qt=setTimeout(()=>draw(true),180)};
 $('#view').onclick=()=>setView(!listOn);
-function setView(v){listOn=v;$('#list').hidden=!v;$('#view').textContent=v?'Map':'List';if(!v)map.invalidateSize()}
+function setView(v){listOn=v;$('#list').hidden=!v;$('#view').textContent=v?'Map':'List';if(!v)map.invalidateSize();else if(pos)draw()}
 function draw(fit){
   const q=$('#q').value.trim().toLowerCase();
   const hit=PLACES.filter(p=>(!on.size||on.has(p.t))&&(!q||(p.n+' '+p.z+' '+p.d+' '+p.a+' '+p.r).toLowerCase().includes(q)));
+  PLACES.forEach(p=>p.hit=false);hit.forEach(p=>p.hit=true);more(q?hit.length:0);if($('#q').value.trim()!==fq&&fq)clearNew();
   cl.clearLayers();const ms=hit.filter(p=>p.m).map(p=>p.m);cl.addLayers(ms);
   if(fit&&q&&ms.length)map.fitBounds(L.featureGroup(ms).getBounds(),{padding:[40,40],maxZoom:16});
-  if(q&&!ms.length)say(hit.length?`No pin for this one. Tap List to see ${hit.length===1?'it':'them'}.`:'No places match that search.');
-  const g=new Map();hit.forEach(p=>{const k=p.m?p.r:'No exact location';g.has(k)||g.set(k,[]);g.get(k).push(p)});
+  if(fit&&q&&hit.length&&!ms.length)say(`No pin for ${hit.length===1?'this one':'these'}. Tap List to see ${hit.length===1?'it':'them'}.`);
+  const g=new Map();hit.forEach(p=>{const k=p.m?(pos?'Nearest to you':p.r):'No exact location';g.has(k)||g.set(k,[]);g.get(k).push(p)});
   const ks=[...g.keys()].sort((a,b)=>(a==='No exact location')-(b==='No exact location')||g.get(b).length-g.get(a).length);
-  $('#list').innerHTML=hit.length?ks.map(k=>`<h2>${esc(k)} <span class="sub">${g.get(k).length}</span></h2>`+g.get(k).map(p=>`<div class="item" style="--c:${COL[p.t]}"><span class="dot"></span><div class="t"><div class="n">${esc(p.n)}</div><div class="sub">${esc(p.d)}</div></div>${p.m?`<button class="pinbtn" data-i="${PLACES.indexOf(p)}" aria-label="Show ${esc(p.n)} on the map">Pin</button>`:''}${p.k?btn(p).replace('>Open in Amap<','>Amap<'):''}</div>`).join('')).join(''):'<p>No places match. Clear the search or the filters.</p>';
+  if(pos&&g.has('Nearest to you'))g.get('Nearest to you').sort((a,b)=>pos.distanceTo([a.y,a.x])-pos.distanceTo([b.y,b.x]));
+  $('#list').innerHTML=hit.length?ks.map(k=>`<h2>${esc(k)} <span class="sub">${g.get(k).length}</span></h2>`+g.get(k).map(p=>`<div class="item" style="--c:${COL[p.t]}"><span class="dot"></span><div class="t"><div class="n">${esc(p.n)}</div><div class="sub">${km(p)?`<b>${km(p)}</b> · `:''}${esc(p.d)}</div></div>${p.m?`<button class="pinbtn" data-i="${PLACES.indexOf(p)}" aria-label="Show ${esc(p.n)} on the map">Pin</button>`:''}${p.k?btn(p).replace('>Open in Amap<','>Amap<'):''}</div>`).join('')).join(''):'<p>No saved places match. Clear the search or the filters.</p>';
 }
 $('#list').onclick=e=>{const b=e.target.closest('.pinbtn');if(!b)return;const p=PLACES[b.dataset.i];setView(false);cl.zoomToShowLayer(p.m,()=>p.m.openPopup())};
 draw();
